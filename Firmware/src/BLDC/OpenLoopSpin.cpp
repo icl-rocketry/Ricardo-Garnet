@@ -29,12 +29,14 @@ OpenLoopSpin::OpenLoopSpin() :
          PinMap::H2, PinMap::L2,
          PinMap::H3, PinMap::L3),
     // SENS3 = phase A, SENS2 = phase B, SENS1 = phase C
-    _sense(PinMap::Sens3, PinMap::Sens2, PinMap::Sens1, PinMap::AnIn)
+    _sense(PinMap::Sens3, PinMap::Sens2, PinMap::Sens1, PinMap::AnIn),
+    _current(PinMap::BrSo1, PinMap::BrSo2)
 {}
 
 void OpenLoopSpin::setup()
 {
     _sense.setup();
+    _current.setup();
     analogSetPinAttenuation(PinMap::MosTemp, ADC_11db);
     _drv.setup();
 
@@ -61,6 +63,17 @@ void OpenLoopSpin::update()
     if ((running == Mode::Align || running == Mode::Ramp || running == Mode::Run) && vsup < MinSupply_V)
     {
         shutdown("supply below MinSupply_V, current limit hit?");
+    }
+
+    if (MaxCurrent_A > 0.0f && _current.isCalibrated() && _mode.load() != Mode::Stopped)
+    {
+        const float i1 = _current.readAmps1();
+        const float i2 = _current.readAmps2();
+        if (std::fabs(i1) > MaxCurrent_A || std::fabs(i2) > MaxCurrent_A)
+        {
+            Serial.printf("  overcurrent: SO1=%.2fA SO2=%.2fA (limit %.1fA)\n", i1, i2, MaxCurrent_A);
+            shutdown("software overcurrent trip");
+        }
     }
 
     if (millis() - _lastPrintTime >= PrintTime_ms)
@@ -91,6 +104,16 @@ void OpenLoopSpin::start()
         shutdown("FAULT active after enable");
         return;
     }
+
+    // shunt amps are powered now; FETs are all off, so short the amp inputs
+    // and take the zero point
+    _drv.setDcCal(true);
+    delay(5);
+    _current.calibrateOffset();
+    _drv.setDcCal(false);
+    delay(1);
+    Serial.printf("Current sense offsets: SO1(io%d)=%.0fmV SO2(io%d)=%.0fmV (expect ~1650)\n",
+                  PinMap::BrSo1, _current.offset1_mV(), PinMap::BrSo2, _current.offset2_mV());
 
     _vsup = _sense.readSupply();
     _vsupRef = _vsup.load();
@@ -210,7 +233,9 @@ void OpenLoopSpin::arm(uint32_t us)
 void OpenLoopSpin::shutdown(const char* reason)
 {
     if (_timer) esp_timer_stop(_timer);
-    _drv.disable();
+    const bool hold = HoldGateOnFault && _faultCause != nullptr;
+    if (hold) _drv.allOff(); // FETs off, EN_GATE stays high so the fault stays latched
+    else      _drv.disable();
     _freq = 0.0f;
     _duty = 0.0f;
     _mode = Mode::Stopped;
@@ -220,13 +245,33 @@ void OpenLoopSpin::shutdown(const char* reason)
         Serial.printf("  cause: %s  (in %s, f=%.1fHz, duty=%.1f%%)\n",
                       _faultCause, modeName(_faultMode), _faultFreq, _faultDuty * 100.0f);
     }
+    if (hold)
+    {
+        Serial.println("  EN_GATE held high, FETs off: probe DRV8302 OCTW (pin 5) now -");
+        Serial.println("  low = overcurrent/overtemp, high = PVDD/GVDD undervoltage. Reset to clear.");
+    }
 }
 
 float OpenLoopSpin::printStatus()
 {
     const Mode mode = _mode.load();
     const float tempC = readMosTempC();
-    Serial.printf("[%-5s] f=%5.1fHz (%4.0frpm) duty=%4.1f%% (%4.2fV)  A(io%d)=%5.2fV B(io%d)=%5.2fV C(io%d)=%5.2fV  Vsup(io%d)=%5.2fV  Tmos(io%d)=%5.1fC%s\n",
+
+    // shunt amps are unpowered with EN_GATE low, readings are meaningless then
+    char amps[64];
+    if (_drv.isEnabled())
+    {
+        snprintf(amps, sizeof(amps), "I1(io%d)=%6.2fA I2(io%d)=%6.2fA%s",
+                 PinMap::BrSo1, _current.readAmps1(),
+                 PinMap::BrSo2, _current.readAmps2(),
+                 _current.isCalibrated() ? "" : " (uncal)");
+    }
+    else
+    {
+        snprintf(amps, sizeof(amps), "I1/I2: gate off");
+    }
+
+    Serial.printf("[%-5s] f=%5.1fHz (%4.0frpm) duty=%4.1f%% (%4.2fV)  A(io%d)=%5.2fV B(io%d)=%5.2fV C(io%d)=%5.2fV  Vsup(io%d)=%5.2fV  Tmos(io%d)=%5.1fC  %s%s\n",
                   modeName(mode),
                   _freq.load(), _freq.load() * 60.0f / PolePairs,
                   _duty.load() * 100.0f, _duty.load() * _vsup.load(), // actual, sags with supply
@@ -235,7 +280,9 @@ float OpenLoopSpin::printStatus()
                   PinMap::Sens1, _sense.readPhase(DRV8302::Phase::C),
                   PinMap::AnIn, _vsup.load(),
                   PinMap::MosTemp, tempC,
-                  (_faulted.load() || _drv.isFault()) ? "  FAULT" : "");
+                  amps,
+                  _drv.isFault() ? "  FAULT(pin low now)"
+                                 : (_faulted.load() ? "  fault seen, pin released" : ""));
     return tempC;
 }
 

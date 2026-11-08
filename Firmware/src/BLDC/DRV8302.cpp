@@ -37,7 +37,7 @@ void DRV8302::setup()
     pinMode(_dcCal, OUTPUT);
 
     pinMode(_fault, INPUT_PULLUP);
-    pinMode(_ocTw, INPUT_PULLUP);
+    if (hasOcTw()) pinMode(_ocTw, INPUT_PULLUP);
 
     _enabled = false;
 }
@@ -106,12 +106,23 @@ bool DRV8302::isFault() const
 
 bool DRV8302::isOcTw() const
 {
+    if (!hasOcTw()) return false;
     return digitalRead(_ocTw) == LOW;
+}
+
+void DRV8302::setDcCal(bool on)
+{
+    digitalWrite(_dcCal, on ? HIGH : LOW);
 }
 
 const char* DRV8302::faultName() const
 {
     const bool fault = isFault();
+    if (!hasOcTw())
+    {
+        // without OCTW we can't tell overcurrent / overtemp / undervoltage apart
+        return fault ? "FAULT (OCTW not connected: overcurrent, overtemp or undervoltage)" : "none";
+    }
     const bool octw = isOcTw();
     if (fault && octw) return "OVERCURRENT (VDS trip) or OVERTEMP shutdown";
     if (fault)         return "PVDD/GVDD UNDERVOLTAGE or GVDD overvoltage";

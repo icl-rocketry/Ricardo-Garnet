@@ -7,6 +7,7 @@
 
 #include "DRV8302.h"
 #include "PhaseSense.h"
+#include "CurrentSense.h"
 
 /*
  * Open-loop 6-step (trapezoidal) spin-up. No position feedback.
@@ -26,9 +27,11 @@
  * Commutation runs from a one-shot esp_timer so step timing doesn't depend on
  * the main loop's 1 ms tick.
  *
- * WARNING: there is no current measurement on this board revision (SO1/SO2 land
- * on non-ADC pins) and OC_ADJ puts the DRV8302 overcurrent trip at maximum.
- * Applied voltage vs back-EMF is the only thing limiting current. Use a current-limited bench supply
+ * Current: SO1/SO2 are bodge wired to GPIO4/GPIO7 and printed in the status line.
+ * The shunt amp offset is calibrated (DC_CAL high, FETs off) right after EN_GATE
+ * goes high at start. The readings are unverified and saturate at ~+/-13 A, and the
+ * software trip (MaxCurrent_A) is off by default. OC_ADJ still puts the DRV8302
+ * overcurrent trip at maximum, so use a current-limited bench supply
  * and keep the duties low until you know the motor's winding resistance.
  *
  * Mechanical RPM = electrical Hz * 60 / pole pairs.
@@ -61,6 +64,13 @@ public:
     static constexpr bool     Reverse       = false;
     static constexpr uint32_t PrintTime_ms  = 250;
     static constexpr float    OverTemp_C    = 80.0f;  // MOSFET NTC cutoff
+    // software overcurrent trip on |SO1| or |SO2|, checked every main loop tick.
+    // 0 = disabled. Leave off until the readings are verified; must be < ~13 A (amp saturation).
+    static constexpr float    MaxCurrent_A  = 0.0f;
+    // on a DRV8302 FAULT, turn all FETs off but leave EN_GATE high so the fault
+    // stays latched and can be probed (OCTW pin 5 / R605, GVDD, PVDD). Toggling
+    // EN_GATE (or reset) clears it. Set false to drop EN_GATE as before.
+    static constexpr bool     HoldGateOnFault = true;
 
     // MOS_TEMP: NTC R111 (Murata NCU15XH103F6SRC) 3V3 -> GPIO14, R112 10k GPIO14 -> GND
     static constexpr float NtcR25 = 10000.0f;
@@ -78,6 +88,7 @@ private:
 
     DRV8302 _drv;
     PhaseSense _sense;
+    CurrentSense _current;
     esp_timer_handle_t _timer = nullptr;
 
     // written by the timer task, read by the main loop for printing

@@ -19,13 +19,12 @@ namespace PinMap{
     static constexpr int L3 = 35;
     static constexpr int DcCal = 41;
     static constexpr int Fault = 42;     // open drain, pull-up R603
-    static constexpr int OcTw = 4;       // overcurrent / overtemp warning, open drain, pull-up R605
+    static constexpr int OcTw = 47;      // bodge wired (was GPIO4, now SO1). open drain, pull-up R605. -1 = not connected
 
     // --- Current shunt amps (DRV8302 SO1/SO2) ---
-    // NOTE: GPIO33 and GPIO47 have no ADC on the ESP32-S3, so these
-    // cannot be sampled as analog inputs on this board revision.
-    static constexpr int BrSo1 = 33;
-    static constexpr int BrSo2 = 47;
+    // Bodge wired: originally GPIO33 / GPIO47, which have no ADC on the ESP32-S3.
+    static constexpr int BrSo1 = 4;      // ADC1_CH3
+    static constexpr int BrSo2 = 7;      // ADC1_CH6
 
     // --- Phase voltage sense (ADC1) ---
     static constexpr int Sens1 = 1;      // ADC1_CH0 -> SH_C
@@ -50,7 +49,7 @@ namespace PinMap{
     static constexpr int AdcClk = 6;     // net "ACD_CLK"
 
     // --- Modbus / RS485 ---
-    static constexpr int ModDir = 7;
+    static constexpr int ModDir = -1;    // track cut on this board (was GPIO7); -1 = not connected
     static constexpr int ModTx = 8;
     static constexpr int ModRx = 9;
 

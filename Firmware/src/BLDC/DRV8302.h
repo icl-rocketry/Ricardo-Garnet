@@ -64,7 +64,11 @@ public:
 
     // FAULT / OCTW pins are active low
     bool isFault() const;
-    bool isOcTw() const;
+    bool isOcTw() const; // always false if OCTW isn't connected (pin < 0)
+    bool hasOcTw() const { return _ocTw >= 0; }
+
+    // DC_CAL high shorts the shunt amp inputs for offset calibration
+    void setDcCal(bool on);
 
     // human readable cause, based on FAULT + OCTW
     const char* faultName() const;
